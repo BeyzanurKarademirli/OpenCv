@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Yerel Asistan</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Yerel <span>Asistan</span></h1>
+    <select id="model" aria-label="Model"></select>
+    <select id="mod" aria-label="Mod"></select>
+    <button id="yeni" type="button">Yeni sohbet</button>
+  </header>
+  <div id="ilerleme"><div></div></div>
+  <div id="durum" role="status"></div>
+  <main><div id="sohbet" class="sohbet"></div></main>
+  <form id="form">
+    <div class="ic">
+      <textarea id="girdi" rows="1" placeholder="Bir şey sor... (Enter: gönder, Shift+Enter: yeni satır)" aria-label="Mesaj"></textarea>
+      <button id="gonder" type="submit">Gönder</button>
+    </div>
+  </form>
+
+  <script type="module">
+    import { baslat } from "./app.js";
+
+    // Bilgisayar sürümü: yerel Python sunucusu üzerinden Ollama'ya bağlanır.
+    const backend = {
+      aciklama: "Bu asistan tamamen bilgisayarında, Ollama ile çalışıyor. Yazdıkların internete gönderilmez.",
+      modelYokMetni: "Yüklü model yok. Terminalde şunu çalıştırın: ollama pull gemma3:4b",
+      hazirMetni: (id) => `Hazır · ${id} · bilgisayarında çalışıyor`,
+
+      async listModels() {
+        const r = await fetch("/api/models");
+        const veri = await r.json();
+        if (!r.ok) throw new Error(veri.error);
+        return {
+          models: veri.models.map((m) => ({ id: m, label: m })),
+          default: veri.default,
+        };
+      },
+
+      async load() { /* Ollama modeli ilk mesajda kendisi yükler */ },
+
+      async *chat({ model, mode, messages, signal }) {
+        const r = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, mode, messages }),
+          signal,
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hata ${r.status}`);
+        const okuyucu = r.body.getReader();
+        const cozucu = new TextDecoder();
+        let tampon = "", tps;
+        while (true) {
+          const { value, done } = await okuyucu.read();
+          if (done) break;
+          tampon += cozucu.decode(value, { stream: true });
+          const satirlar = tampon.split("\n");
+          tampon = satirlar.pop();
+          for (const s of satirlar) {
+            if (!s.trim()) continue;
+            const p = JSON.parse(s);
+            if (p.text) yield p.text;
+            if (p.tps) tps = p.tps;
+          }
+        }
+        return { tps };
+      },
+    };
+
+    baslat(backend);
+  </script>
+</body>
+</html>

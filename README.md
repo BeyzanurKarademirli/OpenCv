@@ -48,3 +48,16 @@ Fotoğraflar `Resimler\OpenCV Kamera`, videolar `Videolar\OpenCV Kamera` klasör
 - Windows işletim sistemi
 - .NET Framework 4.7.2
 - Bir web kamerası
+
+---
+
+# Yerel Asistan (yerel yapay zeka)
+
+Bu depoda ayrıca internetsiz, tamamen cihazda çalışan bir Türkçe yapay zeka asistanının iki sürümü var. Konu, arayüz ve modlar (Genel sohbet, Ders çalışma, Çeviri, Yazı düzeltme) iki sürümde aynı:
+
+| Sürüm | Klasör | Nasıl çalışır |
+|-------|--------|---------------|
+| Bilgisayar | [`YerelAI-Bilgisayar`](YerelAI-Bilgisayar) | Python + Ollama, tarayıcıda açılan arayüz |
+| Telefon | [`YerelAI-Telefon`](YerelAI-Telefon) | WebLLM ile telefonun GPU'sunda, ana ekrana eklenebilir uygulama (PWA) |
+
+Kurulum adımları her klasörün README dosyasında.

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f6f5e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Yerel Asistan">
+  <title>Yerel Asistan</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Yerel <span>Asistan</span></h1>
+    <select id="model" aria-label="Model"></select>
+    <select id="mod" aria-label="Mod"></select>
+    <button id="yeni" type="button">Yeni</button>
+  </header>
+  <div id="ilerleme"><div></div></div>
+  <div id="durum" role="status"></div>
+  <main><div id="sohbet" class="sohbet"></div></main>
+  <form id="form">
+    <div class="ic">
+      <textarea id="girdi" rows="1" placeholder="Bir şey sor..." aria-label="Mesaj"></textarea>
+      <button id="gonder" type="submit">Gönder</button>
+    </div>
+  </form>
+
+  <script type="module">
+    import { baslat } from "./app.js";
+
+    // Telefon sürümü: model, WebLLM ile doğrudan telefonun GPU'sunda (WebGPU) çalışır.
+    // Model ilk açılışta bir kez indirilir ve tarayıcı önbelleğinde saklanır;
+    // sonrasında internet olmadan çalışır. Sohbetler telefondan dışarı çıkmaz.
+    const WEBLLM = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm";
+
+    // Bilgisayar sürümüyle aynı modlar (aynı sistem talimatları).
+    const MODLAR = {
+      genel: "Sen 'Yerel Asistan' adında yardımsever bir yapay zeka asistanısın. " +
+        "Kullanıcının cihazında, internetsiz çalışıyorsun. Her zaman Türkçe, açık ve " +
+        "kısa cevaplar ver. Emin olmadığın bir şeyi uydurma, bilmediğini söyle.",
+      ders: "Sen sabırlı bir öğretmensin. Konuları Türkçe, adım adım ve basit " +
+        "örneklerle anlat. Gerekirse küçük bir soru sorarak öğrencinin anlayıp " +
+        "anlamadığını kontrol et.",
+      ceviri: "Sen bir çevirmensin. Kullanıcı Türkçe yazarsa İngilizceye, başka bir " +
+        "dilde yazarsa Türkçeye çevir. Yalnızca çeviriyi yaz, açıklama ekleme.",
+      yazi: "Sen bir yazı editörüsün. Kullanıcının verdiği metni Türkçe dil " +
+        "bilgisi ve anlatım açısından düzelt, daha akıcı hâle getir. Önce düzeltilmiş " +
+        "metni, sonra kısa bir değişiklik listesini yaz.",
+    };
+
+    // Telefona uygun küçük modeller (boyut: yaklaşık indirme/bellek ihtiyacı).
+    const MODELLER = [
+      { taban: "Qwen2.5-1.5B-Instruct", label: "Qwen 2.5 1.5B · önerilen (~1,6 GB)" },
+      { taban: "Qwen3.5-2B", label: "Qwen 3.5 2B · daha akıllı (~2,2 GB)", dusunur: true },
+      { taban: "gemma3-1b-it", label: "Gemma 3 1B · hafif (~0,7 GB)" },
+      { taban: "Llama-3.2-1B-Instruct", label: "Llama 3.2 1B · hafif (~0,9 GB)" },
+      { taban: "Qwen2.5-0.5B-Instruct", label: "Qwen 2.5 0.5B · en hafif (~0,9 GB)" },
+    ];
+
+    let webllm, motor, f16 = true;
+
+    async function webgpuKontrol() {
+      if (!navigator.gpu) {
+        throw new Error("Bu tarayıcı WebGPU desteklemiyor. Android'de güncel Chrome, " +
+          "iPhone'da iOS 26+ Safari kullanın.");
+      }
+      const adaptor = await navigator.gpu.requestAdapter();
+      if (!adaptor) throw new Error("Telefonun GPU'suna erişilemedi (WebGPU adaptörü bulunamadı).");
+      f16 = adaptor.features.has("shader-f16");
+    }
+
+    const modelId = (taban) => `${taban}-${f16 ? "q4f16_1" : "q4f32_1"}-MLC`;
+
+    const backend = {
+      aciklama: "Bu asistan tamamen telefonunda çalışıyor. Model bir kez indirildikten " +
+        "sonra internet gerekmez ve yazdıkların telefondan çıkmaz.",
+      modelYokMetni: "Model listesi yüklenemedi.",
+      hazirMetni: (id) => `Hazır · telefonunda çalışıyor · ${MODELLER.find((m) => id.startsWith(m.taban))?.label.split(" ·")[0] || id}`,
+
+      async listModels() {
+        await webgpuKontrol();
+        return {
+          models: MODELLER.map((m) => ({ id: modelId(m.taban), label: m.label })),
+          default: modelId(MODELLER[0].taban),
+        };
+      },
+
+      async load(id, ilerleme) {
+        ilerleme(0, "Yapay zeka motoru yükleniyor...");
+        webllm ??= await import(WEBLLM);
+        const cb = (r) => {
+          const ilkKez = /fetch|download|indir/i.test(r.text) && !/cache/i.test(r.text);
+          ilerleme(r.progress, ilkKez
+            ? `Model indiriliyor (yalnızca ilk sefer, Wi-Fi önerilir): %${Math.round(r.progress * 100)}`
+            : `Model yükleniyor: %${Math.round(r.progress * 100)}`);
+        };
+        try {
+          if (motor) {
+            motor.setInitProgressCallback(cb);
+            await motor.reload(id);
+          } else {
+            motor = await webllm.CreateMLCEngine(id, { initProgressCallback: cb });
+          }
+        } catch (e) {
+          const mesaj = e.message || String(e);
+          if (/fetch|network/i.test(mesaj)) {
+            throw new Error("Model indirilemedi. İlk kullanımda internet bağlantısı gerekir " +
+              "(model bir kez indirilir, sonra internetsiz çalışır).");
+          }
+          throw new Error("Model yüklenemedi: " + mesaj +
+            ". Telefonun belleği yetmiyorsa daha hafif bir model seçin.");
+        }
+      },
+
+      async *chat({ model, mode, messages, signal }) {
+        const dusunur = MODELLER.find((m) => model.startsWith(m.taban))?.dusunur;
+        const durdur = () => motor.interruptGenerate();
+        signal.addEventListener("abort", durdur);
+        let tps;
+        try {
+          const akis = await motor.chat.completions.create({
+            messages: [{ role: "system", content: MODLAR[mode] || MODLAR.genel }, ...messages],
+            stream: true,
+            stream_options: { include_usage: true },
+            temperature: 0.7,
+            ...(dusunur ? { extra_body: { enable_thinking: false } } : {}),
+          });
+          for await (const parca of akis) {
+            const metin = parca.choices[0]?.delta?.content;
+            if (metin) yield metin;
+            if (parca.usage?.extra?.decode_tokens_per_s) {
+              tps = Math.round(parca.usage.extra.decode_tokens_per_s * 10) / 10;
+            }
+          }
+        } finally {
+          signal.removeEventListener("abort", durdur);
+        }
+        return { tps };
+      },
+    };
+
+    baslat(backend);
+
+    // Uygulamanın kendisini (arayüz dosyalarını) çevrimdışı kullanım için önbelleğe al.
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
